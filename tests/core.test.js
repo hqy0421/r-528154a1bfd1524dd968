@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inspectDocument, loadDocument } from '../src/document.js';
 import { adjacentFocus, readPath } from '../src/focus.js';
-import { inspectOrder, moveBlock, sourceOrder } from '../src/order.js';
+import { inspectOrder, moveBlock, moveTable, sourceOrder } from '../src/order.js';
 import { mapTable } from '../src/table.js';
 import { createWorkspace } from '../src/workspace.js';
 
-function observation(revision, blocks) {
+function observation(revision, blocks, tableBlock = 'sessions') {
   const late = revision === 'r2';
   const anchor = late ? 'quiet-access' : 'access';
   const links = {
@@ -27,7 +27,7 @@ function observation(revision, blocks) {
     path: blocks.map((id) => ({ id: links[id][0], target: links[id][1], present: true })),
     tables: [{
       id: 'schedule',
-      block: 'sessions',
+      block: tableBlock,
       cells: [
         cell('place', 'head', '场地', 'col', 2),
         cell('session', 'head', '场次', 'col', 1, 2),
@@ -90,6 +90,51 @@ test('focus follows edited column order but resolves body anchors by semantic id
   assert.equal(adjacentFocus(path, 'return-link', 1), null);
 });
 
+test('table move gives the new block sole ownership and references follow the original', () => {
+  const doc = loadDocument('r1');
+  const original = doc.blocks.find((block) => block.id === 'sessions').table;
+  assert.deepEqual(moveTable(doc, 'schedule', 'support'), { errors: [] });
+  assert.equal(doc.blocks.find((block) => block.id === 'sessions').table, undefined);
+  assert.equal(doc.blocks.filter((block) => block.table).length, 1);
+  assert.equal(doc.blocks.find((block) => block.id === 'support').table, original);
+  const inspected = inspectDocument(doc);
+  assert.deepEqual(inspected.errors, []);
+  assert.equal(inspected.targets.get('schedule').block, 'support');
+  const path = readPath(doc, r1Order);
+  assert.equal(path.find((link) => link.id === 'hours').targetBlock, 'support');
+  const { cells, mappings, errors } = mapTable(original);
+  assert.deepEqual(errors, []);
+  assert.equal(cells.get('north-hall').rowSpan, 2);
+  assert.deepEqual(mappings.get('north-second').labels, ['北厅', '场次', '开始']);
+  assert.deepEqual(mappings.get('north-access').headers, ['north-hall', 'session', 'door']);
+});
+
+test('table move rejects current, unknown or occupied homes without touching the draft', () => {
+  const doc = loadDocument('r1');
+  const original = doc.blocks.find((block) => block.id === 'sessions').table;
+  assert.match(moveTable(doc, 'schedule', 'sessions').errors[0], /已在该列块/);
+  assert.match(moveTable(doc, 'schedule', 'nowhere').errors[0], /不存在/);
+  assert.match(moveTable(doc, 'ghost', 'venues').errors[0], /不存在/);
+  doc.blocks.find((block) => block.id === 'venues').table = { id: 'spare', caption: '备用', groups: [] };
+  assert.match(moveTable(doc, 'schedule', 'venues').errors[0], /已归属表格 spare/);
+  assert.equal(doc.blocks.find((block) => block.id === 'sessions').table, original);
+  assert.equal(doc.blocks.find((block) => block.id === 'venues').table.id, 'spare');
+});
+
+test('repeated table moves across layouts keep the original semantic identity', () => {
+  const doc = loadDocument('r1');
+  const original = doc.blocks.find((block) => block.id === 'sessions').table;
+  for (const home of ['venues', 'support', 'intro', 'sessions']) {
+    assert.deepEqual(moveTable(doc, 'schedule', home), { errors: [] });
+    assert.equal(doc.blocks.find((block) => block.id === home).table, original);
+    assert.equal(doc.blocks.filter((block) => block.table).length, 1);
+    assert.deepEqual(inspectDocument(doc).errors, []);
+  }
+  assert.equal(inspectDocument(doc).targets.get('schedule').block, 'sessions');
+  assert.equal(original.id, 'schedule');
+  assert.deepEqual(original.groups[1].rows[1].map((cell) => cell.id), ['north-second', 'north-access']);
+});
+
 test('explicit re-verification protects both edited order and changed DOM while snapshots stay frozen', () => {
   const work = createWorkspace('r1', () => '2026-12-01T00:00:00Z');
   const source = observation('r1', r1Order);
@@ -115,4 +160,24 @@ test('explicit re-verification protects both edited order and changed DOM while 
   assert.deepEqual(work.state().history[0].order, r1Order);
   assert.equal(work.state().history[0].tables[0].context[2].text, '11:00');
   assert.equal(work.state().history[1].tables[0].context[2].text, '11:20');
+});
+
+test('publishing records the block the table belongs to after each move', () => {
+  const work = createWorkspace('r1', () => '2026-12-05T00:00:00Z');
+  const source = observation('r1', r1Order);
+  assert.deepEqual(work.verify(source), []);
+  assert.equal(work.publish(source).tables[0].block, 'sessions');
+  assert.deepEqual(work.moveTable('schedule', 'support'), []);
+  const moved = observation('r1', r1Order, 'support');
+  assert.throws(() => work.publish(moved), /显式校验/);
+  assert.notEqual(work.verify(source).length, 0);
+  assert.deepEqual(work.verify(moved), []);
+  const release = work.publish(moved);
+  assert.equal(release.tables[0].id, 'schedule');
+  assert.equal(release.tables[0].block, 'support');
+  assert.throws(() => work.publish(source), /预览已变化/);
+  assert.deepEqual(work.moveTable('schedule', 'sessions'), []);
+  assert.deepEqual(work.verify(source), []);
+  assert.equal(work.publish(source).tables[0].block, 'sessions');
+  assert.notEqual(work.moveTable('schedule', 'sessions').length, 0);
 });

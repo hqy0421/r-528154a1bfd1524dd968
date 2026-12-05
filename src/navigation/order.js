@@ -29,3 +29,16 @@ export function moveBlock(doc, order, id, shift) {
   const errors = inspectOrder(doc, moved);
   return { order: errors.length ? order : moved, errors };
 }
+
+// Relocates the original table object: the new block becomes its sole owner and
+// semantic IDs (table, groups, cells) never change, so references keep resolving.
+export function moveTable(doc, tableId, blockId) {
+  const from = doc.blocks.find((block) => block.table?.id === tableId);
+  const to = doc.blocks.find((block) => block.id === blockId);
+  if (!from || !to) return { errors: ['所选表格或列块不存在'] };
+  if (from === to) return { errors: ['表格已在该列块'] };
+  if (to.table) return { errors: [`目标列块已归属表格 ${to.table.id}，请先移出`] };
+  to.table = from.table;
+  delete from.table;
+  return { errors: [] };
+}

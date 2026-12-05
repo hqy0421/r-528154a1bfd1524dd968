@@ -1,7 +1,7 @@
 import { loadDocument } from '../catalog/document.js';
 import { makeRelease, verifyReading } from '../review/evidence.js';
 import { adjacentFocus, readPath } from '../navigation/focus.js';
-import { moveBlock, sourceOrder } from '../navigation/order.js';
+import { moveBlock, moveTable, sourceOrder } from '../navigation/order.js';
 
 export function createWorkspace(revision = 'r1', now = () => new Date().toISOString()) {
   let doc;
@@ -30,6 +30,11 @@ export function createWorkspace(revision = 'r1', now = () => new Date().toISOStr
         order = result.order;
         verification = null;
       }
+      return result.errors;
+    },
+    moveTable(tableId, blockId) {
+      const result = moveTable(doc, tableId, blockId);
+      if (!result.errors.length) verification = null;
       return result.errors;
     },
     rememberFocus(id) {

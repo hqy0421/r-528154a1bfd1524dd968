@@ -85,6 +85,25 @@ function renderDraft(focusAfterMove = '') {
       actions.append(button);
     }
     item.append(actions);
+    if (block.table) {
+      const select = element('select', {
+        id: `move-table-${block.table.id}`,
+        'aria-label': `把表格 ${block.table.caption} 移到其他列块`,
+      }, [
+        element('option', { value: '' }, `表格「${block.table.caption}」移到…`),
+        ...doc.blocks.filter((entry) => entry.id !== id && !entry.table)
+          .map((entry) => element('option', { value: entry.id }, entry.title)),
+      ]);
+      select.addEventListener('change', () => {
+        if (!select.value) return;
+        const target = indexes.get(select.value);
+        const errors = workspace.moveTable(block.table.id, select.value);
+        renderDraft(select.id);
+        message(errors.length ? errors.join('；')
+          : `已把表格移到「${target.title}」，原表身份与表头关系不变，请重新校验。`);
+      });
+      actions.append(select);
+    }
     return item;
   }));
   byId('rules').replaceChildren(...doc.rules.map((rule) => element('li', {}, rule.reason)));
